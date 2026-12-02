@@ -5,6 +5,7 @@ import { siembraView } from "./siembra.js";
 import { ordenesTrabajoView } from "./ordenesTrabajo.js";
 import { maestrosHubView } from "./maestrosHub.js";
 import { APP_CONFIG } from "./config.js";
+import { rutasPermitidas } from "./rol.js";
 import { syncAll, pullAll, importarMaestros, contarPendientes } from "./sync.js";
 import { borrarTodoLocal } from "./db.js";
 
@@ -16,35 +17,6 @@ const routes = {
   ordenes: { view: ordenesTrabajoView, label: "Órdenes" },
   maestros: { view: maestrosHubView, label: "Maestros" },
 };
-
-// Links por rol: cada uno oculta las pestañas que no le corresponden y abre
-// directo en la primera. "Maestros" queda visible para todos los roles
-// porque ahí se actualizan los datos base (lotes, insumos, etc.) desde Sheets.
-// Ejemplos de link para compartir: "https://.../?rol=granos", "?rol=siembra", "?rol=fitoinsumos".
-const ROLES = {
-  granos: { rutas: ["carga", "maestros"] },
-  siembra: { rutas: ["siembra", "maestros"] },
-  fitoinsumos: { rutas: ["insumos", "fitosanitarios", "maestros"] },
-};
-const ROL_STORAGE_KEY = "appcampo_rol";
-
-function resolverRol() {
-  const rolUrl = new URLSearchParams(location.search).get("rol");
-  if (rolUrl === "todos") {
-    localStorage.removeItem(ROL_STORAGE_KEY);
-    return null;
-  }
-  if (rolUrl && ROLES[rolUrl]) {
-    localStorage.setItem(ROL_STORAGE_KEY, rolUrl);
-    return rolUrl;
-  }
-  const guardado = localStorage.getItem(ROL_STORAGE_KEY);
-  return ROLES[guardado] ? guardado : null;
-}
-
-// Si es null, no hay restricción (acceso completo, comportamiento de siempre).
-const rolActivo = resolverRol();
-const rutasPermitidas = rolActivo ? ROLES[rolActivo].rutas : null;
 
 const main = document.getElementById("main");
 const tabLinks = document.querySelectorAll("nav.tabbar a");

@@ -3,6 +3,7 @@ import { guardarEdicion, eliminarRegistro, listarCambios, claveDe } from "./camb
 import { getCuentaContratistas, getOrdenesConEstado } from "./stockUtils.js";
 import { toast, formatearFechaCorta, parseNumero, asegurarOpcion } from "./ui.js";
 import { APP_CONFIG } from "./config.js";
+import { NOMBRE_CONTRATISTA, esDelContratista, normalizarNombre } from "./rol.js";
 
 const STORE = "aplicacionesFitosanitarios";
 const NUM_PRODUCTOS = APP_CONFIG.maxProductos || 6;
@@ -17,6 +18,9 @@ const CONTROL_STOCK = APP_CONFIG.controlStockContratista !== false;
 // contratista queda fijo (no se elige ni se ve el desplegable) y solo puede
 // borrar lo que todavía no se sincronizó.
 const CONTRATISTA_FIJO = String(APP_CONFIG.contratistaFijo || "").trim().toLowerCase();
+// Contratista único de esta pantalla: el de config.js o el del link (rol.js).
+// En el link por rol, a diferencia de contratistaFijo, sí puede corregir lo suyo.
+const CONTRATISTA_UNICO = normalizarNombre(NOMBRE_CONTRATISTA);
 
 function today() {
   return new Date().toISOString().slice(0, 10);
@@ -102,16 +106,17 @@ function optsOrdenes(ordenesConEstado, loteId = "") {
 
 const aplicacionesFitosanitariosView = {
   async render(container) {
-    const [contratistas, lotes, insumos, cuenta, ordenesConEstado] = await Promise.all([
+    const [contratistas, lotes, insumos, cuenta, todasLasOrdenes] = await Promise.all([
       dbGetAll("contratistas"),
       dbGetAll("lotes"),
       dbGetAll("insumos"),
       getCuentaContratistas(),
       getOrdenesConEstado(),
     ]);
+    const ordenesConEstado = todasLasOrdenes.filter(esDelContratista);
 
     if (contratistas.length === 0 || lotes.length === 0 || insumos.length === 0) {
-      if (CONTRATISTA_FIJO) {
+      if (CONTRATISTA_UNICO) {
         container.innerHTML = `
           <h2>Aplicación de Fitosanitarios</h2>
           <div class="card empty-state">
@@ -385,8 +390,8 @@ const aplicacionesFitosanitariosView = {
 
     fHas.addEventListener("input", actualizarDosisFilas);
 
-    if (CONTRATISTA_FIJO) {
-      const yo = contratistas.find((c) => c.nombre.trim().toLowerCase() === CONTRATISTA_FIJO);
+    if (CONTRATISTA_UNICO) {
+      const yo = contratistas.find((c) => normalizarNombre(c.nombre) === CONTRATISTA_UNICO);
       if (yo) {
         fContratista.value = yo.id;
         fContratista.closest(".field").classList.add("hidden");
@@ -527,7 +532,7 @@ const aplicacionesFitosanitariosView = {
       if (a.ordenTrabajoId) {
         asegurarOpcion(fOrden, a.ordenTrabajoId, a.ordenTrabajoNombre);
         fOrden.dispatchEvent(new Event("change"));
-      } else if (!CONTRATISTA_FIJO) {
+      } else if (!CONTRATISTA_UNICO) {
         asegurarOpcion(fContratista, a.contratistaId, a.contratistaNombre);
         fContratista.dispatchEvent(new Event("change"));
       }
@@ -556,7 +561,7 @@ const aplicacionesFitosanitariosView = {
 
 async function renderListadoAplicaciones(container) {
   const lista = container.querySelector("#listaAplicaciones");
-  const aplicaciones = (await dbGetAll(STORE)).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  const aplicaciones = (await dbGetAll(STORE)).filter(esDelContratista).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
   const cambiosEnCola = new Map((await listarCambios()).map((x) => [x.clave, x]));
   if (aplicaciones.length === 0) {
     lista.innerHTML = '<div class="empty-state">Todavía no registraste aplicaciones.</div>';

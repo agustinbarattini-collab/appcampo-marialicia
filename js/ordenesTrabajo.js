@@ -1,11 +1,12 @@
 import { dbGetAll } from "./db.js";
 import { getOrdenesConEstado } from "./stockUtils.js";
 import { formatearFechaCorta } from "./ui.js";
-import { APP_CONFIG } from "./config.js";
+import { NOMBRE_CONTRATISTA, esDelContratista } from "./rol.js";
 
-// App de un contratista (contratistaFijo en config.js): solo trae sus órdenes,
-// así que no tiene sentido el filtro por contratista.
-const ES_APP_CONTRATISTA = !!APP_CONFIG.contratistaFijo;
+// Link o app de un contratista (ver rol.js): solo se ven sus órdenes, así que no
+// tiene sentido el filtro por contratista.
+const ES_APP_CONTRATISTA = !!NOMBRE_CONTRATISTA;
+const TITULO = "Órdenes de Trabajo" + (ES_APP_CONTRATISTA ? ` de ${NOMBRE_CONTRATISTA}` : "");
 
 // Órdenes de Trabajo pasó a ser de solo lectura (2026-08-17): las carga el
 // asesor directo en la Sheet ("Órdenes de Trabajo"), no hay alta desde acá.
@@ -18,14 +19,15 @@ const ordenesTrabajoView = {
   state: { contratistaId: "", loteId: "", loteModo: "con" },
 
   async render(container) {
-    const [contratistas, ordenes] = await Promise.all([
+    const [contratistas, todasLasOrdenes] = await Promise.all([
       dbGetAll("contratistas"),
       getOrdenesConEstado(),
     ]);
+    const ordenes = todasLasOrdenes.filter(esDelContratista);
 
     if (ordenes.length === 0) {
       container.innerHTML = `
-        <h2>Órdenes de Trabajo</h2>
+        <h2>${TITULO}</h2>
         <div class="card empty-state">
           Todavía no hay ninguna Orden de Trabajo cargada en la planilla.<br/>
           ${ES_APP_CONTRATISTA ? "Cuando te carguen una, aparece sola al abrir la app con conexión a internet." : 'Las carga el asesor directo en la pestaña "Órdenes de Trabajo" de la Sheet — tocá "Actualizar desde Sheets" en Maestros para traerlas.'}
@@ -40,7 +42,7 @@ const ordenesTrabajoView = {
     if (this.state.loteId && !lotesEnOrdenes.has(this.state.loteId)) this.state.loteId = "";
 
     container.innerHTML = `
-      <h2>Órdenes de Trabajo</h2>
+      <h2>${TITULO}</h2>
       <div class="card">
         <div class="${ES_APP_CONTRATISTA ? "hidden" : ""}">
           <label style="font-size:0.8rem;">Ver órdenes de</label>

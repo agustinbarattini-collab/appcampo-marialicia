@@ -1,10 +1,11 @@
-const CACHE_NAME = "appcampo-marialicia-v36";
+const CACHE_NAME = "appcampo-marialicia-v37";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
   "./css/styles.css",
   "./js/config.js",
+  "./js/rol.js",
   "./js/db.js",
   "./js/app.js",
   "./js/sync.js",
