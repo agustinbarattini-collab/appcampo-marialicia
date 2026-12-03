@@ -88,7 +88,7 @@ const silosBolsaView = {
     container.innerHTML = `
       <h2>Silos Bolsa</h2>
       <div class="card empty-state">
-        Esto se carga y se corrige en la planilla, no desde acá. Tocá "Actualizar desde Sheets" arriba para traer los cambios. "Reactivar" es la única acción que queda disponible acá (deshace un "Finalizar" hecho por error).
+        A un silo bolsa se le da entrada desde Carga de Granos ("Lote → Silo Bolsa"); también se puede cargar en la planilla. "Reactivar" deshace un "Finalizar" hecho por error.
       </div>
       <div class="card" id="listaContainer">
         ${silos.length === 0 ? '<div class="empty-state">Todavía no se trajo ninguno de la planilla.</div>' : ""}

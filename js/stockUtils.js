@@ -18,6 +18,20 @@ function agruparSilosPorNombreCultivo(silos) {
   return [...grupos.values()];
 }
 
+// Grano de un cultivo sin la época de siembra: en una bolsa, "Soja 1era" y
+// "Soja 2da" son lo mismo (soja).
+function nombreGrano(cultivo) {
+  return String(cultivo || "")
+    .replace(/\s+(de\s+)?(1era|1ra|1°|primera|2da|2°|segunda|tard[ií]o|temprano)(?![a-záéíóú])/gi, "")
+    .trim();
+}
+
+function claveGrano(cultivo) {
+  return nombreGrano(cultivo).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+// Stock de cada silo bolsa = kg iniciales cargados en la planilla (Maestros -
+// Silos Bolsa) + entradas desde lote cargadas en la app − camiones que salieron.
 async function getSilosBolsaConStock() {
   const [silos, cargas, ajustes] = await Promise.all([
     dbGetAll("silosBolsa"),
@@ -35,7 +49,9 @@ async function getSilosBolsaConStock() {
     const representante = miembros.find((m) => m.id === idRepresentante);
 
     let usado = 0;
+    let entradas = 0;
     for (const c of cargas) {
+      if (c.destinoTipo === "silo" && ids.includes(c.destinoId)) entradas += c.kgNeto || 0;
       const kgOrigen2 = c.kgOrigen2 || 0;
       const kgOrigen3 = c.kgOrigen3 || 0;
       const kgOrigen1 = (c.kgNeto || 0) - kgOrigen2 - kgOrigen3;
@@ -44,7 +60,12 @@ async function getSilosBolsaConStock() {
       if (c.origen3Tipo === "silo" && ids.includes(c.origen3Id)) usado += kgOrigen3;
     }
 
-    const kgTotalInicial = miembros.reduce((sum, m) => sum + (m.kgTotalInicial || 0), 0);
+    const kgMaestro = miembros.reduce((sum, m) => sum + (m.kgTotalInicial || 0), 0);
+    // Total que entró a la bolsa (lo de la planilla más lo cargado desde la app).
+    const kgTotalInicial = Math.round((kgMaestro + entradas) * 100) / 100;
+    // Silo creado desde la app que se quedó sin ningún movimiento (se borró o se
+    // corrigió su única entrada): no se muestra.
+    if (!kgTotalInicial && !usado && miembros.every((m) => m.origenApp)) return null;
     // Un silo finalizado queda en 0 aunque el cálculo teórico diera otro número
     // (la diferencia real ya quedó registrada como ajuste al finalizarlo).
     // "finalizado" en el propio maestro es un flag LOCAL nada más (la pestaña
@@ -71,13 +92,15 @@ async function getSilosBolsaConStock() {
     return {
       ...representante,
       id: idRepresentante,
+      ids,
       kgTotalInicial,
+      kgEntradas: entradas,
       kgUsado: usado,
       kgResidual,
       finalizado,
       cantidadMiembros: miembros.length,
     };
-  });
+  }).filter(Boolean);
 }
 
 // Stock total de grano embolsado por cultivo, sumando todos los silos bolsa
@@ -296,6 +319,8 @@ async function getOrdenesConEstado() {
 
 export {
   getSilosBolsaConStock,
+  nombreGrano,
+  claveGrano,
   agruparSilosPorNombreCultivo,
   getStockGranosPorCultivo,
   getInsumosConStock,

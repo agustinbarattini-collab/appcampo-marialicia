@@ -1,6 +1,7 @@
 import { dbGetAll, dbGet, dbPut, dbDelete, uid } from "./db.js";
 import { APP_CONFIG } from "./config.js";
 import { STORE_CAMBIOS, listarCambios, quitarCambio, claveDe } from "./cambios.js";
+import { nombreGrano, claveGrano } from "./stockUtils.js";
 
 function flattenCarga(r) {
   return {
@@ -377,6 +378,7 @@ async function importarMaestros() {
       record.campaniaId = campaniaId;
       record.campaniaNombre = campaniaNombre;
       record.kgTotalInicial = parseFloat(fila.kgTotalInicial) || 0;
+      record.origenApp = false; // está en la planilla
       await dbPut("silosBolsa", record);
       if (existente) actualizados++;
       else nuevos++;
@@ -461,6 +463,36 @@ async function resolverIdPorNombre(store, nombre, camposNuevos = {}) {
   return nuevo.id;
 }
 
+// Un silo bolsa se reconoce por nombre + campaña + grano (puede haber una
+// "Bolsa 1" en dos campañas). esEntrada: la carga le da entrada al silo, así que
+// si no existe se crea completo; como origen de un camión se mantiene el criterio
+// de siempre (cualquiera con ese nombre, o uno vacío de marcador).
+async function resolverSilo(nombre, cultivo, campaniaId, campaniaNombre, esEntrada) {
+  const n = String(nombre || "").trim();
+  if (!n) return null;
+  const tocayos = (await dbGetAll("silosBolsa")).filter((s) => s.nombre.trim().toLowerCase() === n.toLowerCase());
+  const mismoGrano = (s) => !!s.cultivo && claveGrano(s.cultivo) === claveGrano(cultivo);
+  const esMarcador = (s) => !s.campaniaId && !s.cultivo && !s.kgTotalInicial;
+  const encontrado =
+    tocayos.find((s) => (s.campaniaId || null) === (campaniaId || null) && mismoGrano(s)) ||
+    tocayos.find((s) => !s.campaniaId && mismoGrano(s));
+  if (encontrado) return encontrado.id;
+  const datos = { cultivo: nombreGrano(cultivo), campaniaId: campaniaId || null, campaniaNombre: campaniaNombre || "" };
+  const marcador = tocayos.find(esMarcador);
+  if (esEntrada) {
+    if (marcador) {
+      await dbPut("silosBolsa", { ...marcador, ...datos, origenApp: true });
+      return marcador.id;
+    }
+    const nuevo = { id: uid(), nombre: n, ...datos, kgTotalInicial: 0, origenApp: true };
+    await dbPut("silosBolsa", nuevo);
+    return nuevo.id;
+  }
+  const otro = tocayos.find((s) => (s.campaniaId || null) === (campaniaId || null)) || tocayos[0];
+  if (otro) return otro.id;
+  return resolverIdPorNombre("silosBolsa", n, { cultivo: "", kgTotalInicial: 0 });
+}
+
 async function resolverPlan(loteNombre, cultivo, campaniaNombre) {
   const lote = String(loteNombre || "").trim();
   const cult = String(cultivo || "").trim();
@@ -508,23 +540,19 @@ async function unflattenCarga(fila) {
   const campaniaId = fila.campaniaNombre
     ? await resolverIdPorNombre("campanias", fila.campaniaNombre, { activa: false })
     : null;
+  const campaniaNombre = String(fila.campaniaNombre || "").trim();
+  const resolverOrigen = (tipo, nombre) =>
+    tipo === "silo" ? resolverSilo(nombre, fila.cultivo, campaniaId, campaniaNombre, false) : resolverIdPorNombre("lotes", nombre);
+
   const origenTipo = fila.origenTipo === "silo" ? "silo" : "lote";
-  const origenId = await resolverIdPorNombre(
-    origenTipo === "silo" ? "silosBolsa" : "lotes",
-    fila.origenNombre,
-    origenTipo === "silo" ? { cultivo: "", kgTotalInicial: 0 } : {}
-  );
+  const origenId = await resolverOrigen(origenTipo, fila.origenNombre);
 
   let origen2Tipo = "";
   let origen2Id = null;
   let origen2Nombre = "";
   if (fila.origen2Nombre) {
     origen2Tipo = fila.origen2Tipo === "silo" ? "silo" : "lote";
-    origen2Id = await resolverIdPorNombre(
-      origen2Tipo === "silo" ? "silosBolsa" : "lotes",
-      fila.origen2Nombre,
-      origen2Tipo === "silo" ? { cultivo: "", kgTotalInicial: 0 } : {}
-    );
+    origen2Id = await resolverOrigen(origen2Tipo, fila.origen2Nombre);
     origen2Nombre = String(fila.origen2Nombre).trim();
   }
 
@@ -533,12 +561,20 @@ async function unflattenCarga(fila) {
   let origen3Nombre = "";
   if (fila.origen3Nombre) {
     origen3Tipo = fila.origen3Tipo === "silo" ? "silo" : "lote";
-    origen3Id = await resolverIdPorNombre(
-      origen3Tipo === "silo" ? "silosBolsa" : "lotes",
-      fila.origen3Nombre,
-      origen3Tipo === "silo" ? { cultivo: "", kgTotalInicial: 0 } : {}
-    );
+    origen3Id = await resolverOrigen(origen3Tipo, fila.origen3Nombre);
     origen3Nombre = String(fila.origen3Nombre).trim();
+  }
+
+  // Entrada a silo bolsa. Si la planilla todavía no tiene esas columnas, no se
+  // toca lo que ya tenga este celular.
+  let destino = {};
+  if (fila.destinoTipo !== undefined) {
+    const esEntrada = fila.destinoTipo === "silo" && String(fila.destinoNombre || "").trim() !== "";
+    destino = {
+      destinoTipo: esEntrada ? "silo" : "",
+      destinoId: esEntrada ? await resolverSilo(fila.destinoNombre, fila.cultivo, campaniaId, campaniaNombre, true) : "",
+      destinoNombre: esEntrada ? String(fila.destinoNombre).trim() : "",
+    };
   }
 
   const corredorId = await resolverIdPorNombre("corredores", fila.corredorNombre);
@@ -559,6 +595,7 @@ async function unflattenCarga(fila) {
     origen3Id,
     origen3Nombre,
     kgOrigen3: parseFloat(fila.kgOrigen3) || 0,
+    ...destino,
     cultivo: fila.cultivo || "",
     ctg: fila.ctg || "",
     chofer: fila.chofer || "",

@@ -1,6 +1,6 @@
 import { dbGetAll, dbGet, dbPut, uid } from "./db.js";
 import { guardarEdicion, eliminarRegistro, listarCambios, claveDe } from "./cambios.js";
-import { getSilosBolsaConStock, getStockGranosPorCultivo, agruparSilosPorNombreCultivo } from "./stockUtils.js";
+import { getSilosBolsaConStock, getStockGranosPorCultivo, agruparSilosPorNombreCultivo, nombreGrano, claveGrano } from "./stockUtils.js";
 import { parseNumero, formatearFechaCorta, asegurarOpcion } from "./ui.js";
 
 const STORE = "cargasGranos";
@@ -45,6 +45,69 @@ async function poblarOrigenSelect(select, tipo) {
   }
 }
 
+// Silos a los que se les puede dar entrada: los que no están finalizados, o uno nuevo.
+async function poblarDestinoSiloSelect(select) {
+  const silos = (await getSilosBolsaConStock())
+    .filter((s) => !s.finalizado)
+    .sort((a, b) => a.nombre.localeCompare(b.nombre));
+  select.innerHTML =
+    '<option value="">Seleccionar...</option><option value="nuevo">+ Silo bolsa nuevo</option>' +
+    silos
+      .map((s) => `<option value="${s.id}">${s.nombre}${s.campaniaNombre ? ` (${s.campaniaNombre})` : ""} — ${s.kgResidual} kg${s.cultivo ? ` (${s.cultivo})` : ""}</option>`)
+      .join("");
+  if (silos.length === 0) select.value = "nuevo";
+}
+
+// Silo bolsa al que entra la carga: uno que ya existe o uno nuevo (que se crea
+// recién al guardar). Devuelve null si hay que frenar (ya avisó por qué).
+async function prepararSiloDestino({ elegido, nombreNuevo, cultivo, campania }) {
+  const silos = await getSilosBolsaConStock();
+  let silo = null;
+  if (elegido === "nuevo") {
+    const nombre = nombreNuevo.trim();
+    if (!nombre) {
+      alert("Escribí el nombre del silo bolsa nuevo.");
+      return null;
+    }
+    const tocayos = silos.filter(
+      (s) => s.nombre.trim().toLowerCase() === nombre.toLowerCase() && (!s.campaniaId || s.campaniaId === campania.id)
+    );
+    if (tocayos.length === 0) {
+      const nuevo = {
+        id: uid(),
+        nombre,
+        cultivo: nombreGrano(cultivo),
+        campaniaId: campania.id,
+        campaniaNombre: campania.nombre,
+        kgTotalInicial: 0,
+        origenApp: true,
+      };
+      return { id: nuevo.id, nombre, nuevo };
+    }
+    silo = tocayos.find((s) => !s.finalizado && (!s.cultivo || claveGrano(s.cultivo) === claveGrano(cultivo)));
+    if (!silo) {
+      alert(`Ya hay un silo bolsa "${nombre}" (finalizado o con otro cultivo). Poné otro nombre para el nuevo.`);
+      return null;
+    }
+    if (!confirm(`Ya existe el silo bolsa "${silo.nombre}". ¿Sumar estos kg ahí?`)) return null;
+  } else {
+    silo = silos.find((s) => s.ids.includes(elegido));
+    if (!silo) {
+      alert("Elegí el silo bolsa de destino (o \"+ Silo bolsa nuevo\").");
+      return null;
+    }
+  }
+  if (silo.cultivo && claveGrano(silo.cultivo) !== claveGrano(cultivo)) {
+    alert(`El silo bolsa "${silo.nombre}" es de ${silo.cultivo} y estás cargando ${cultivo}. Elegí otro silo o creá uno nuevo.`);
+    return null;
+  }
+  if (silo.campaniaId && silo.campaniaId !== campania.id) {
+    alert(`El silo bolsa "${silo.nombre}" es de la campaña ${silo.campaniaNombre}. Cambiá la campaña o elegí otro silo.`);
+    return null;
+  }
+  return { id: silo.id, nombre: silo.nombre, nuevo: null };
+}
+
 async function poblarCorredorSelect(select) {
   const corredores = (await dbGetAll("corredores")).sort((a, b) => a.nombre.localeCompare(b.nombre));
   select.innerHTML = '<option value="">Seleccionar...</option>' +
@@ -82,7 +145,9 @@ async function finalizarSiloBolsa(siloId, kgResidualAntes, kgEsteViaje, fechaCar
   const grupo = agruparSilosPorNombreCultivo(todosLosSilos).find((miembros) =>
     miembros.some((m) => m.id === siloId)
   ) || [silo];
-  const kgTotalInicialGrupo = grupo.reduce((sum, m) => sum + (m.kgTotalInicial || 0), 0);
+  // Total que entró: lo de la planilla más las entradas desde lote.
+  const conStock = (await getSilosBolsaConStock()).find((s) => s.ids.includes(siloId));
+  const kgTotalInicialGrupo = conStock ? conStock.kgTotalInicial : grupo.reduce((sum, m) => sum + (m.kgTotalInicial || 0), 0);
 
   const diferenciaKg = Math.round((kgEsteViaje - kgResidualAntes) * 100) / 100;
   for (const m of grupo) {
@@ -179,6 +244,20 @@ const cargaGranosView = {
           </div>
 
           <div class="field">
+            <label>¿A dónde va?</label>
+            <select id="fDestinoTipo">
+              <option value="camion">A camión (sale del campo)</option>
+              <option value="silo">Lote → Silo Bolsa (entrada)</option>
+            </select>
+          </div>
+
+          <div class="field hidden" id="bloqueDestinoSilo">
+            <label>Silo bolsa de destino</label>
+            <select id="fDestinoSiloId"></select>
+            <input type="text" id="fDestinoSiloNuevo" class="hidden" placeholder="Nombre del silo nuevo (ej: Bolsa 1 JOS 08)" style="margin-top:6px;" />
+          </div>
+
+          <div class="field">
             <label>Origen</label>
             <div class="row">
               <select id="fOrigenTipo">
@@ -240,13 +319,13 @@ const cargaGranosView = {
               <label style="font-size:0.8rem;">Cultivo</label>
               <input type="text" id="fCultivo" placeholder="Soja, Maíz..." required style="padding:6px 8px; font-size:0.9rem;" />
             </div>
-            <div class="field">
+            <div class="field" id="campoCtg">
               <label>N° de CTG</label>
               <input type="text" id="fCtg" />
             </div>
           </div>
 
-          <div class="row">
+          <div class="row" id="filaCamion">
             <div class="field">
               <label>Chofer</label>
               <input type="text" id="fChofer" />
@@ -257,7 +336,7 @@ const cargaGranosView = {
             </div>
           </div>
 
-          <div class="field">
+          <div class="field" id="campoCorredor">
             <label>Destino (Corredor)</label>
             <select id="fCorredorId"></select>
           </div>
@@ -288,7 +367,7 @@ const cargaGranosView = {
 
           <div id="stockWarning" class="muted"></div>
 
-          <button type="submit">${editando ? "Guardar cambios" : "Guardar carga"}</button>
+          <button type="submit" id="btnGuardar">${editando ? "Guardar cambios" : "Guardar carga"}</button>
         </form>
       </div>
 
@@ -381,7 +460,7 @@ const cargaGranosView = {
       origen2Activo = true;
       bloqueOrigen2.classList.remove("hidden");
       btnToggleOrigen2.classList.add("hidden");
-      fNetoLabel.textContent = "Kg netos 1er origen";
+      actualizarEtiquetaNeto();
       bloqueNetoTotal.classList.remove("hidden");
       await actualizarOrigen2();
       actualizarNetoTotal();
@@ -418,7 +497,7 @@ const cargaGranosView = {
       origen2Activo = false;
       bloqueOrigen2.classList.add("hidden");
       btnToggleOrigen2.classList.remove("hidden");
-      fNetoLabel.textContent = "Kg netos";
+      actualizarEtiquetaNeto();
       bloqueNetoTotal.classList.add("hidden");
       origen2IdSel.value = "";
       fKgOrigen2.value = "";
@@ -432,6 +511,53 @@ const cargaGranosView = {
 
     await poblarCorredorSelect(container.querySelector("#fCorredorId"));
 
+    // Destino: a camión (como siempre) o a silo bolsa (entrada desde lote).
+    const fDestinoTipo = container.querySelector("#fDestinoTipo");
+    const fDestinoSiloId = container.querySelector("#fDestinoSiloId");
+    const fDestinoSiloNuevo = container.querySelector("#fDestinoSiloNuevo");
+    const esEntrada = () => fDestinoTipo.value === "silo";
+
+    function actualizarEtiquetaNeto() {
+      fNetoLabel.textContent = origen2Activo ? "Kg netos 1er origen" : esEntrada() ? "Kg que entran al silo" : "Kg netos";
+    }
+    function mostrarNombreNuevo() {
+      fDestinoSiloNuevo.classList.toggle("hidden", fDestinoSiloId.value !== "nuevo");
+    }
+    async function actualizarDestino() {
+      const entrada = esEntrada();
+      container.querySelector("#bloqueDestinoSilo").classList.toggle("hidden", !entrada);
+      for (const id of ["campoCtg", "filaCamion", "campoCorredor"]) container.querySelector("#" + id).classList.toggle("hidden", entrada);
+      // A un silo bolsa solo se le da entrada desde lotes.
+      for (const [sel, actualizar, activo] of [
+        [origenTipoSel, actualizarOrigen1, true],
+        [origen2TipoSel, actualizarOrigen2, origen2Activo],
+        [origen3TipoSel, actualizarOrigen3, origen3Activo],
+      ]) {
+        if (entrada && sel.value !== "lote") {
+          sel.value = "lote";
+          if (activo) await actualizar();
+        }
+        sel.disabled = entrada;
+      }
+      if (entrada) {
+        await poblarDestinoSiloSelect(fDestinoSiloId);
+        mostrarNombreNuevo();
+      }
+      actualizarEtiquetaNeto();
+      if (!editando) container.querySelector("#btnGuardar").textContent = entrada ? "Guardar entrada al silo" : "Guardar carga";
+    }
+    fDestinoTipo.addEventListener("change", actualizarDestino);
+    fDestinoSiloId.addEventListener("change", async () => {
+      mostrarNombreNuevo();
+      const silo = (await getSilosBolsaConStock()).find((s) => s.id === fDestinoSiloId.value);
+      if (!silo) return;
+      if (silo.campaniaId && campanias.some((c) => c.id === silo.campaniaId) && fCampaniaSel.value !== silo.campaniaId) {
+        fCampaniaSel.value = silo.campaniaId;
+        await autocompletarCultivo(origenTipoSel.value, origenIdSel.value);
+      }
+      if (!fCultivo.value.trim() && silo.cultivo) fCultivo.value = silo.cultivo;
+    });
+
     // Modo corrección: se precarga el formulario con los datos de la carga elegida.
     if (editando) {
       const c = editando;
@@ -440,6 +566,13 @@ const cargaGranosView = {
       const campaniaEdit = campanias.find((x) => x.id === c.campaniaId) || campanias.find((x) => x.nombre === c.campaniaNombre);
       if (campaniaEdit) fCampaniaSel.value = campaniaEdit.id;
       container.querySelector("#fFecha").value = String(c.fecha || today()).slice(0, 10);
+      if (c.destinoTipo === "silo") {
+        fDestinoTipo.value = "silo";
+        await actualizarDestino();
+        const siloDestino = (await getSilosBolsaConStock()).find((s) => s.ids.includes(c.destinoId));
+        asegurarOpcion(fDestinoSiloId, siloDestino ? siloDestino.id : c.destinoId, c.destinoNombre);
+        mostrarNombreNuevo();
+      }
       origenTipoSel.value = c.origenTipo === "silo" ? "silo" : "lote";
       await actualizarOrigen1();
       asegurarOpcion(origenIdSel, c.origenId, c.origenNombre);
@@ -507,7 +640,7 @@ const cargaGranosView = {
       e.preventDefault();
       const origenId = origenIdSel.value;
       if (!origenId) {
-        alert("Elegí el origen (lote o silo bolsa).");
+        alert(esEntrada() ? "Elegí el lote de origen." : "Elegí el origen (lote o silo bolsa).");
         return;
       }
       const kgOrigen1 = parseNumero(container.querySelector("#fNeto").value);
@@ -618,8 +751,10 @@ const cargaGranosView = {
         }
       }
 
-      const corredorId = container.querySelector("#fCorredorId").value;
-      const corredor = await dbGet("corredores", corredorId);
+      const entrada = esEntrada();
+      const corredorId = entrada ? "" : container.querySelector("#fCorredorId").value;
+      const corredor = corredorId ? await dbGet("corredores", corredorId) : null;
+      const delCamion = (selector) => (entrada ? "" : container.querySelector(selector).value.trim());
 
       const campaniaId = container.querySelector("#fCampania").value;
       const campania = campanias.find((c) => c.id === campaniaId);
@@ -632,7 +767,26 @@ const cargaGranosView = {
 
       const fecha = container.querySelector("#fFecha").value;
 
+      let siloDestino = null;
+      if (entrada) {
+        if (neto <= 0) {
+          alert("Ingresá los kg que entran al silo bolsa.");
+          return;
+        }
+        siloDestino = await prepararSiloDestino({
+          elegido: fDestinoSiloId.value,
+          nombreNuevo: fDestinoSiloNuevo.value,
+          cultivo: fCultivo.value.trim(),
+          campania,
+        });
+        if (!siloDestino) return;
+        if (siloDestino.nuevo) await dbPut("silosBolsa", siloDestino.nuevo);
+      }
+
       const datos = {
+        destinoTipo: entrada ? "silo" : "",
+        destinoId: siloDestino ? siloDestino.id : "",
+        destinoNombre: siloDestino ? siloDestino.nombre : "",
         fecha,
         campaniaId,
         campaniaNombre: campania ? campania.nombre : "",
@@ -649,9 +803,9 @@ const cargaGranosView = {
         origen3Nombre,
         kgOrigen3,
         cultivo: fCultivo.value.trim(),
-        ctg: container.querySelector("#fCtg").value.trim(),
-        chofer: container.querySelector("#fChofer").value.trim(),
-        patente: container.querySelector("#fPatente").value.trim(),
+        ctg: delCamion("#fCtg"),
+        chofer: delCamion("#fChofer"),
+        patente: delCamion("#fPatente"),
         corredorId,
         corredorNombre: corredor ? corredor.nombre : "",
         kgBrutos: 0,
@@ -699,7 +853,12 @@ const cargaGranosView = {
 
       window.dispatchEvent(new Event("appcampo-sync-now"));
 
-      alert(["Carga registrada.", ...mensajesAjuste].join("\n\n"));
+      let titulo = "Carga registrada.";
+      if (entrada) {
+        const silo = (await getSilosBolsaConStock()).find((s) => s.ids.includes(siloDestino.id));
+        titulo = `Entrada registrada en "${siloDestino.nombre}"${silo ? `: ahora tiene ${silo.kgResidual.toLocaleString("es-AR")} kg` : ""}.`;
+      }
+      alert([titulo, ...mensajesAjuste].join("\n\n"));
 
       this.render(container);
     });
@@ -758,7 +917,7 @@ async function renderListadoCargas(container, campaniaActiva) {
     const errorTxt = cambio && cambio.error ? `<div class="muted" style="color:#c0392b;">No se pudo subir la corrección: ${cambio.error}</div>` : "";
     row.innerHTML = `
       <div>
-        <div>${origenTxt} → ${c.corredorNombre}</div>
+        <div>${origenTxt} → ${c.destinoTipo === "silo" ? `<strong>${c.destinoNombre}</strong> (Silo Bolsa) <span class="pill">Entrada</span>` : c.corredorNombre}</div>
         <div class="muted">${formatearFechaCorta(c.fecha)} · Campaña ${campaniaTxt} · ${c.cultivo} · ${kgTxt}${fotoTxt}</div>
         ${errorTxt}
       </div>
@@ -773,7 +932,8 @@ async function renderListadoCargas(container, campaniaActiva) {
       cargaGranosView.render(container);
     });
     row.querySelector('[data-accion="eliminar"]').addEventListener("click", async () => {
-      const resumen = `${formatearFechaCorta(c.fecha)} · ${origenes.map((o) => o.nombre).join(" + ")} · ${c.kgNeto} kg`;
+      const haciaSilo = c.destinoTipo === "silo" ? ` → ${c.destinoNombre} (entrada a silo bolsa)` : "";
+      const resumen = `${formatearFechaCorta(c.fecha)} · ${origenes.map((o) => o.nombre).join(" + ")}${haciaSilo} · ${c.kgNeto} kg`;
       const aviso = c.sincronizado
         ? "\n\nSe elimina también de la planilla (queda una copia en la pestaña \"Historial de cambios\")."
         : "";

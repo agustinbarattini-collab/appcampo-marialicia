@@ -41,6 +41,9 @@ const SHEETS = {
       // datos) que ya existen. Los encabezados se escriben solos al primer envío.
       // No cambiar de lugar las columnas de esta pestaña: la app las llena por posición.
       "origen3Tipo", "origen3Nombre", "kgOrigen3",
+      // Entrada a silo bolsa (Lote → Silo Bolsa): destinoTipo "silo" y el nombre
+      // del silo. Vacío = carga a camión (el destino es el corredor).
+      "destinoTipo", "destinoNombre",
     ],
   },
   movimientoInsumo: {
@@ -854,7 +857,7 @@ function responderMaestros() {
     maestros[key] = sheet ? leerPestana(sheet, cfg.headers) : [];
   });
   const resetVersion = Number(leerValorConfig("resetVersion")) || 0;
-  return respond({ ok: true, maestros: maestros, resetVersion: resetVersion });
+  return respond({ ok: true, maestros: maestros, resetVersion: resetVersion, entradaSiloBolsa: true });
 }
 
 function responderRegistros() {
