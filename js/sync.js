@@ -596,6 +596,7 @@ async function unflattenCarga(fila) {
     origen3Nombre,
     kgOrigen3: parseFloat(fila.kgOrigen3) || 0,
     ...destino,
+    ...(fila.lotesFinalizados === undefined ? {} : { lotesFinalizados: String(fila.lotesFinalizados || "").trim() }),
     cultivo: fila.cultivo || "",
     ctg: fila.ctg || "",
     chofer: fila.chofer || "",

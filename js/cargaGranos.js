@@ -1,6 +1,6 @@
 import { dbGetAll, dbGet, dbPut, uid } from "./db.js";
 import { guardarEdicion, eliminarRegistro, listarCambios, claveDe } from "./cambios.js";
-import { getSilosBolsaConStock, getStockGranosPorCultivo, agruparSilosPorNombreCultivo, nombreGrano, claveGrano } from "./stockUtils.js";
+import { getSilosBolsaConStock, getStockGranosPorCultivo, agruparSilosPorNombreCultivo, nombreGrano, claveGrano, nombresFinalizados, estadoCosechaLote, totalCosechadoLote } from "./stockUtils.js";
 import { parseNumero, formatearFechaCorta, asegurarOpcion } from "./ui.js";
 
 const STORE = "cargasGranos";
@@ -27,18 +27,24 @@ function kgPreviosDe(carga, tipo, id) {
   return total;
 }
 
-async function poblarOrigenSelect(select, tipo) {
+async function poblarOrigenSelect(select, tipo, campaniaId) {
   select.innerHTML = '<option value="">Seleccionar...</option>';
   if (tipo === "lote") {
-    const lotes = (await dbGetAll("lotes")).sort((a, b) => a.nombre.localeCompare(b.nombre));
-    for (const l of lotes) {
-      select.innerHTML += `<option value="${l.id}">${l.nombre}</option>`;
+    const [todos, cargas, planes] = await Promise.all([dbGetAll("lotes"), dbGetAll(STORE), dbGetAll("planSiembra")]);
+    const otras = cargas.filter((c) => !editando || c.id !== editando.id);
+    for (const l of todos.sort((a, b) => a.nombre.localeCompare(b.nombre))) {
+      // Terminado en esta campaña: no se ofrece. Con otro cultivo pendiente, se aclara.
+      const estado = estadoCosechaLote(l, campaniaId, otras, planes);
+      if (estado.completo) continue;
+      const nota = estado.finalizados.length ? ` (${estado.finalizados.join(", ")} finalizado)` : "";
+      select.innerHTML += `<option value="${l.id}">${l.nombre}${nota}</option>`;
     }
   } else if (tipo === "silo") {
     // Solo los silos finalizados dejan de ofrecerse como origen (aunque estén en 0 o en negativo).
     const silos = (await getSilosBolsaConStock())
       .filter((s) => !s.finalizado)
       .sort((a, b) => a.nombre.localeCompare(b.nombre));
+    if (silos.length === 0) select.innerHTML = '<option value="">No hay silos bolsa con grano cargado</option>';
     for (const s of silos) {
       select.innerHTML += `<option value="${s.id}">${s.nombre}${s.campaniaNombre ? ` (${s.campaniaNombre})` : ""} — ${s.kgResidual < 0 ? "excedido en " + Math.abs(s.kgResidual) + " kg" : s.kgResidual + " kg restantes"}${s.cultivo ? ` (${s.cultivo})` : ""}</option>`;
     }
@@ -246,8 +252,9 @@ const cargaGranosView = {
           <div class="field">
             <label>¿A dónde va?</label>
             <select id="fDestinoTipo">
-              <option value="camion">A camión (sale del campo)</option>
-              <option value="silo">Lote → Silo Bolsa (entrada)</option>
+              <option value="silo">Lote → Silo Bolsa</option>
+              <option value="camion" selected>Lote → Camión</option>
+              <option value="silocamion">Silo Bolsa → Camión</option>
             </select>
           </div>
 
@@ -258,9 +265,9 @@ const cargaGranosView = {
           </div>
 
           <div class="field">
-            <label>Origen</label>
+            <label id="fOrigenLabel">Lote de origen</label>
             <div class="row">
-              <select id="fOrigenTipo">
+              <select id="fOrigenTipo" class="hidden">
                 <option value="lote">Lote</option>
                 <option value="silo">Silo Bolsa</option>
               </select>
@@ -268,8 +275,8 @@ const cargaGranosView = {
             </div>
             <label id="fNetoLabel" style="margin-top:8px;">Kg netos</label>
             <input type="text" inputmode="decimal" id="fNeto" required />
-            <div class="field hidden" id="bloqueFinalizarOrigen1" style="margin-top:6px;">
-              <label class="checkbox-field"><input type="checkbox" id="fFinalizarOrigen1" /> Este es el último camión de este silo bolsa — finalizarlo</label>
+            <div class="field" id="bloqueFinalizarOrigen1" style="margin-top:6px;">
+              <label class="checkbox-field"><input type="checkbox" id="fFinalizarOrigen1" /> <span></span></label>
             </div>
             <button type="button" class="secondary" id="btnToggleOrigen2" style="margin-top:8px;">+ Agregar 2do origen</button>
           </div>
@@ -285,8 +292,8 @@ const cargaGranosView = {
             </div>
             <label style="margin-top:8px;">Kg netos 2do origen</label>
             <input type="text" inputmode="decimal" id="fKgOrigen2" placeholder="Ej: 8000" />
-            <div class="field hidden" id="bloqueFinalizarOrigen2" style="margin-top:6px;">
-              <label class="checkbox-field"><input type="checkbox" id="fFinalizarOrigen2" /> Este es el último camión de este silo bolsa — finalizarlo</label>
+            <div class="field" id="bloqueFinalizarOrigen2" style="margin-top:6px;">
+              <label class="checkbox-field"><input type="checkbox" id="fFinalizarOrigen2" /> <span></span></label>
             </div>
             <button type="button" class="secondary" id="btnToggleOrigen3" style="margin-top:8px;">+ Agregar 3er origen</button>
             <button type="button" class="secondary" id="btnQuitarOrigen2" style="margin-top:8px;">Quitar segundo origen</button>
@@ -303,8 +310,8 @@ const cargaGranosView = {
             </div>
             <label style="margin-top:8px;">Kg netos 3er origen</label>
             <input type="text" inputmode="decimal" id="fKgOrigen3" placeholder="Ej: 5000" />
-            <div class="field hidden" id="bloqueFinalizarOrigen3" style="margin-top:6px;">
-              <label class="checkbox-field"><input type="checkbox" id="fFinalizarOrigen3" /> Este es el último camión de este silo bolsa — finalizarlo</label>
+            <div class="field" id="bloqueFinalizarOrigen3" style="margin-top:6px;">
+              <label class="checkbox-field"><input type="checkbox" id="fFinalizarOrigen3" /> <span></span></label>
             </div>
             <button type="button" class="secondary" id="btnQuitarOrigen3" style="margin-top:8px;">Quitar tercer origen</button>
           </div>
@@ -385,10 +392,14 @@ const cargaGranosView = {
     const fCultivo = container.querySelector("#fCultivo");
     const fCampaniaSel = container.querySelector("#fCampania");
 
+    function prepararFinalizar(bloque, casilla, tipo) {
+      bloque.querySelector("span").textContent =
+        tipo === "silo" ? "Este es el último camión de este silo bolsa — finalizarlo" : "Esta es la última carga de este lote — finalizarlo";
+      casilla.checked = false;
+    }
     async function actualizarOrigen1() {
-      await poblarOrigenSelect(origenIdSel, origenTipoSel.value);
-      bloqueFinalizarOrigen1.classList.toggle("hidden", origenTipoSel.value !== "silo");
-      fFinalizarOrigen1.checked = false;
+      await poblarOrigenSelect(origenIdSel, origenTipoSel.value, fCampaniaSel.value);
+      prepararFinalizar(bloqueFinalizarOrigen1, fFinalizarOrigen1, origenTipoSel.value);
     }
     await actualizarOrigen1();
     origenTipoSel.addEventListener("change", actualizarOrigen1);
@@ -401,7 +412,11 @@ const cargaGranosView = {
         // Se busca primero en el Plan de Siembra de la campaña elegida; si no hay
         // un plan cargado o hay más de uno activo (doble cultivo, ej. Trigo +
         // Soja 2da), no se adivina y se completa a mano.
-        const planesDelLote = planesSiembra.filter((p) => p.loteId === id && p.campaniaId === fCampaniaSel.value);
+        const loteElegido = await dbGet("lotes", id);
+        const estado = loteElegido ? estadoCosechaLote(loteElegido, fCampaniaSel.value, await dbGetAll(STORE), planesSiembra) : null;
+        const todosLosPlanes = planesSiembra.filter((p) => p.loteId === id && p.campaniaId === fCampaniaSel.value);
+        // Si ya se terminó un cultivo, queda el que falta.
+        const planesDelLote = estado && estado.pendientes.length ? estado.pendientes : todosLosPlanes;
         if (planesDelLote.length === 1) {
           cultivo = planesDelLote[0].cultivo;
         } else if (planesDelLote.length === 0) {
@@ -415,7 +430,16 @@ const cargaGranosView = {
       if (cultivo) fCultivo.value = cultivo;
     }
     origenIdSel.addEventListener("change", () => autocompletarCultivo(origenTipoSel.value, origenIdSel.value));
-    fCampaniaSel.addEventListener("change", () => autocompletarCultivo(origenTipoSel.value, origenIdSel.value));
+    fCampaniaSel.addEventListener("change", async () => {
+      for (const n of ["", "2", "3"]) {
+        const sel = container.querySelector(`#fOrigen${n}Id`);
+        if (container.querySelector(`#fOrigen${n}Tipo`).value !== "lote") continue;
+        const elegido = sel.value;
+        await poblarOrigenSelect(sel, "lote", fCampaniaSel.value);
+        if ([...sel.options].some((o) => o.value === elegido)) sel.value = elegido;
+      }
+      await autocompletarCultivo(origenTipoSel.value, origenIdSel.value);
+    });
 
     const bloqueOrigen2 = container.querySelector("#bloqueOrigen2");
     const btnToggleOrigen2 = container.querySelector("#btnToggleOrigen2");
@@ -452,9 +476,8 @@ const cargaGranosView = {
     }
 
     async function actualizarOrigen2() {
-      await poblarOrigenSelect(origen2IdSel, origen2TipoSel.value);
-      bloqueFinalizarOrigen2.classList.toggle("hidden", origen2TipoSel.value !== "silo");
-      fFinalizarOrigen2.checked = false;
+      await poblarOrigenSelect(origen2IdSel, origen2TipoSel.value, fCampaniaSel.value);
+      prepararFinalizar(bloqueFinalizarOrigen2, fFinalizarOrigen2, origen2TipoSel.value);
     }
     async function activarOrigen2() {
       origen2Activo = true;
@@ -462,18 +485,19 @@ const cargaGranosView = {
       btnToggleOrigen2.classList.add("hidden");
       actualizarEtiquetaNeto();
       bloqueNetoTotal.classList.remove("hidden");
+      origen2TipoSel.value = origenTipoSel.value;
       await actualizarOrigen2();
       actualizarNetoTotal();
     }
     async function actualizarOrigen3() {
-      await poblarOrigenSelect(origen3IdSel, origen3TipoSel.value);
-      bloqueFinalizarOrigen3.classList.toggle("hidden", origen3TipoSel.value !== "silo");
-      fFinalizarOrigen3.checked = false;
+      await poblarOrigenSelect(origen3IdSel, origen3TipoSel.value, fCampaniaSel.value);
+      prepararFinalizar(bloqueFinalizarOrigen3, fFinalizarOrigen3, origen3TipoSel.value);
     }
     async function activarOrigen3() {
       origen3Activo = true;
       bloqueOrigen3.classList.remove("hidden");
       btnToggleOrigen3.classList.add("hidden");
+      origen3TipoSel.value = origenTipoSel.value;
       await actualizarOrigen3();
       actualizarNetoTotal();
     }
@@ -511,7 +535,9 @@ const cargaGranosView = {
 
     await poblarCorredorSelect(container.querySelector("#fCorredorId"));
 
-    // Destino: a camión (como siempre) o a silo bolsa (entrada desde lote).
+    // ¿A dónde va?: lote → silo bolsa (entrada), lote → camión o silo bolsa → camión.
+    // Define el tipo del 1er origen; en un camión, los origenes 2 y 3 arrancan del
+    // mismo tipo pero se pueden cambiar (camión completado desde otro lado).
     const fDestinoTipo = container.querySelector("#fDestinoTipo");
     const fDestinoSiloId = container.querySelector("#fDestinoSiloId");
     const fDestinoSiloNuevo = container.querySelector("#fDestinoSiloNuevo");
@@ -527,9 +553,14 @@ const cargaGranosView = {
       const entrada = esEntrada();
       container.querySelector("#bloqueDestinoSilo").classList.toggle("hidden", !entrada);
       for (const id of ["campoCtg", "filaCamion", "campoCorredor"]) container.querySelector("#" + id).classList.toggle("hidden", entrada);
+      const tipoOrigen = fDestinoTipo.value === "silocamion" ? "silo" : "lote";
+      container.querySelector("#fOrigenLabel").textContent = tipoOrigen === "silo" ? "Silo bolsa de origen" : "Lote de origen";
+      if (origenTipoSel.value !== tipoOrigen) {
+        origenTipoSel.value = tipoOrigen;
+        await actualizarOrigen1();
+      }
       // A un silo bolsa solo se le da entrada desde lotes.
       for (const [sel, actualizar, activo] of [
-        [origenTipoSel, actualizarOrigen1, true],
         [origen2TipoSel, actualizarOrigen2, origen2Activo],
         [origen3TipoSel, actualizarOrigen3, origen3Activo],
       ]) {
@@ -566,9 +597,9 @@ const cargaGranosView = {
       const campaniaEdit = campanias.find((x) => x.id === c.campaniaId) || campanias.find((x) => x.nombre === c.campaniaNombre);
       if (campaniaEdit) fCampaniaSel.value = campaniaEdit.id;
       container.querySelector("#fFecha").value = String(c.fecha || today()).slice(0, 10);
+      fDestinoTipo.value = c.destinoTipo === "silo" ? "silo" : c.origenTipo === "silo" ? "silocamion" : "camion";
+      await actualizarDestino();
       if (c.destinoTipo === "silo") {
-        fDestinoTipo.value = "silo";
-        await actualizarDestino();
         const siloDestino = (await getSilosBolsaConStock()).find((s) => s.ids.includes(c.destinoId));
         asegurarOpcion(fDestinoSiloId, siloDestino ? siloDestino.id : c.destinoId, c.destinoNombre);
         mostrarNombreNuevo();
@@ -604,10 +635,17 @@ const cargaGranosView = {
         gps = c.gps;
         container.querySelector("#gpsResultado").textContent = `Lat ${Number(c.gps.lat).toFixed(5)}, Lng ${Number(c.gps.lng).toFixed(5)} (la que ya tenía)`;
       }
-      // Al corregir no se vuelve a preguntar por "finalizar silo" (eso queda como estaba) ni se
-      // cambia la foto de una carga que ya subió (solo si todavía está pendiente).
-      for (const idBloque of ["bloqueFinalizarOrigen1", "bloqueFinalizarOrigen2", "bloqueFinalizarOrigen3"]) {
-        container.querySelector("#" + idBloque).style.display = "none";
+      // Al corregir no se vuelve a preguntar por "finalizar silo" (eso queda como estaba); "última
+      // carga del lote" sí se puede marcar o desmarcar (desmarcar vuelve a habilitar el lote).
+      // La foto de una carga que ya subió no se cambia (solo si todavía está pendiente).
+      const terminados = nombresFinalizados(c).map((n) => n.toLowerCase());
+      for (const [num, tipo, nombre] of [
+        ["1", c.origenTipo, c.origenNombre],
+        ["2", c.origen2Tipo, c.origen2Nombre],
+        ["3", c.origen3Tipo, c.origen3Nombre],
+      ]) {
+        if (tipo === "silo") container.querySelector("#bloqueFinalizarOrigen" + num).style.display = "none";
+        else if (nombre) container.querySelector("#fFinalizarOrigen" + num).checked = terminados.includes(String(nombre).toLowerCase());
       }
       if (c.sincronizado) container.querySelector("#campoFoto").style.display = "none";
       container.querySelector("#btnCancelarEdicion").addEventListener("click", () => {
@@ -640,7 +678,7 @@ const cargaGranosView = {
       e.preventDefault();
       const origenId = origenIdSel.value;
       if (!origenId) {
-        alert(esEntrada() ? "Elegí el lote de origen." : "Elegí el origen (lote o silo bolsa).");
+        alert(origenTipoSel.value === "silo" ? "Elegí el silo bolsa de origen." : "Elegí el lote de origen.");
         return;
       }
       const kgOrigen1 = parseNumero(container.querySelector("#fNeto").value);
@@ -767,6 +805,26 @@ const cargaGranosView = {
 
       const fecha = container.querySelector("#fFecha").value;
 
+      const origenes = [
+        { tipo: origenTipoSel.value, nombre: origenNombre, finaliza: fFinalizarOrigen1.checked },
+        { tipo: origen2Tipo, nombre: origen2Nombre, finaliza: origen2Activo && fFinalizarOrigen2.checked },
+        { tipo: origen3Tipo, nombre: origen3Nombre, finaliza: origen3Activo && fFinalizarOrigen3.checked },
+      ];
+      const lotesTerminados = origenes.filter((o) => o.tipo === "lote" && o.finaliza).map((o) => o.nombre);
+      // Cargar de un lote cuyo cultivo ya se dio por terminado: se avisa.
+      if (!editando) {
+        const [cargasPrevias, todosLosLotes] = await Promise.all([dbGetAll(STORE), dbGetAll("lotes")]);
+        for (const o of origenes.filter((x) => x.tipo === "lote")) {
+          const lote = todosLosLotes.find((l) => l.nombre === o.nombre);
+          if (!lote) continue;
+          const { finalizados } = estadoCosechaLote(lote, campaniaId, cargasPrevias, planesSiembra);
+          const cultivo = fCultivo.value.trim();
+          if (finalizados.some((f) => claveGrano(f) === claveGrano(cultivo))) {
+            if (!confirm(`El lote "${o.nombre}" ya se finalizó para ${cultivo} en esta campaña.\n¿Cargar igual?`)) return;
+          }
+        }
+      }
+
       let siloDestino = null;
       if (entrada) {
         if (neto <= 0) {
@@ -784,6 +842,7 @@ const cargaGranosView = {
       }
 
       const datos = {
+        lotesFinalizados: lotesTerminados.join(", "),
         destinoTipo: entrada ? "silo" : "",
         destinoId: siloDestino ? siloDestino.id : "",
         destinoNombre: siloDestino ? siloDestino.nombre : "",
@@ -858,7 +917,12 @@ const cargaGranosView = {
         const silo = (await getSilosBolsaConStock()).find((s) => s.ids.includes(siloDestino.id));
         titulo = `Entrada registrada en "${siloDestino.nombre}"${silo ? `: ahora tiene ${silo.kgResidual.toLocaleString("es-AR")} kg` : ""}.`;
       }
-      alert([titulo, ...mensajesAjuste].join("\n\n"));
+      const todasLasCargas = await dbGetAll(STORE);
+      const mensajesLote = lotesTerminados.map((nombre) => {
+        const { kg, viajes } = totalCosechadoLote(nombre, campaniaId, datos.cultivo, todasLasCargas);
+        return `Lote "${nombre}" finalizado (${datos.cultivo}): ${kg.toLocaleString("es-AR")} kg en ${viajes} ${viajes === 1 ? "carga" : "cargas"}.`;
+      });
+      alert([titulo, ...mensajesAjuste, ...mensajesLote].join("\n\n"));
 
       this.render(container);
     });
@@ -919,6 +983,7 @@ async function renderListadoCargas(container, campaniaActiva) {
       <div>
         <div>${origenTxt} → ${c.destinoTipo === "silo" ? `<strong>${c.destinoNombre}</strong> (Silo Bolsa) <span class="pill">Entrada</span>` : c.corredorNombre}</div>
         <div class="muted">${formatearFechaCorta(c.fecha)} · Campaña ${campaniaTxt} · ${c.cultivo} · ${kgTxt}${fotoTxt}</div>
+        ${c.lotesFinalizados ? `<div class="muted"><strong>Última carga del lote ${c.lotesFinalizados}</strong></div>` : ""}
         ${errorTxt}
       </div>
       <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
@@ -937,7 +1002,8 @@ async function renderListadoCargas(container, campaniaActiva) {
       const aviso = c.sincronizado
         ? "\n\nSe elimina también de la planilla (queda una copia en la pestaña \"Historial de cambios\")."
         : "";
-      if (!confirm(`¿Eliminar esta carga?\n\n${resumen}${aviso}${await avisoSiloFinalizado(c)}`)) return;
+      const avisoLote = c.lotesFinalizados ? `\n\nEsta carga finalizó el lote ${c.lotesFinalizados}: al eliminarla vuelve a quedar habilitado.` : "";
+      if (!confirm(`¿Eliminar esta carga?\n\n${resumen}${aviso}${avisoLote}${await avisoSiloFinalizado(c)}`)) return;
       await eliminarRegistro(STORE, "cargaGranos", c.id);
       if (editando && editando.id === c.id) editando = null;
       window.dispatchEvent(new Event("appcampo-sync-now"));

@@ -30,6 +30,63 @@ function claveGrano(cultivo) {
   return nombreGrano(cultivo).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
+// Lotes terminados: una carga marcada como "última carga del lote" lo finaliza
+// para su campaña y cultivo. Todo sale de las cargas (columna lotesFinalizados):
+// si se corrige o se elimina esa carga, el lote vuelve a quedar habilitado.
+const textoClave = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+function nombresFinalizados(carga) {
+  return String(carga.lotesFinalizados || "").split(",").map((n) => n.trim()).filter(Boolean);
+}
+
+// El cultivo de un plan está terminado si se finalizó con ese mismo nombre, o con
+// el mismo grano ("Soja" por "Soja 2da") cuando el lote tiene un solo plan de ese grano.
+function planTerminado(cultivoPlan, finalizados, cultivosDelPlan) {
+  return finalizados.some(
+    (f) =>
+      textoClave(f) === textoClave(cultivoPlan) ||
+      (claveGrano(f) === claveGrano(cultivoPlan) && cultivosDelPlan.filter((c) => claveGrano(c) === claveGrano(cultivoPlan)).length === 1)
+  );
+}
+
+// finalizados: cultivos terminados de ese lote en esa campaña. pendientes: planes
+// sin terminar. completo: no queda nada para cargar (se saca de la lista).
+function estadoCosechaLote(lote, campaniaId, cargas, planes) {
+  const finalizados = [
+    ...new Set(
+      cargas
+        .filter((c) => c.campaniaId === campaniaId && nombresFinalizados(c).some((n) => textoClave(n) === textoClave(lote.nombre)))
+        .map((c) => c.cultivo || "")
+    ),
+  ];
+  const delLote = planes.filter((p) => p.loteId === lote.id && p.campaniaId === campaniaId);
+  const cultivos = delLote.map((p) => p.cultivo);
+  const pendientes = delLote.filter((p) => !planTerminado(p.cultivo, finalizados, cultivos));
+  return { finalizados, pendientes, completo: finalizados.length > 0 && pendientes.length === 0 };
+}
+
+// Total que salió de un lote en una campaña, de un grano (a camión o a silo bolsa).
+function totalCosechadoLote(nombre, campaniaId, cultivo, cargas) {
+  let kg = 0;
+  let viajes = 0;
+  for (const c of cargas) {
+    if (c.campaniaId !== campaniaId || claveGrano(c.cultivo) !== claveGrano(cultivo)) continue;
+    const kg2 = c.kgOrigen2 || 0;
+    const kg3 = c.kgOrigen3 || 0;
+    for (const [tipo, n, k] of [
+      [c.origenTipo, c.origenNombre, (c.kgNeto || 0) - kg2 - kg3],
+      [c.origen2Tipo, c.origen2Nombre, kg2],
+      [c.origen3Tipo, c.origen3Nombre, kg3],
+    ]) {
+      if (tipo === "lote" && textoClave(n) === textoClave(nombre)) {
+        kg += k;
+        viajes++;
+      }
+    }
+  }
+  return { kg: Math.round(kg * 100) / 100, viajes };
+}
+
 // Stock de cada silo bolsa = kg iniciales cargados en la planilla (Maestros -
 // Silos Bolsa) + entradas desde lote cargadas en la app − camiones que salieron.
 async function getSilosBolsaConStock() {
@@ -321,6 +378,9 @@ export {
   getSilosBolsaConStock,
   nombreGrano,
   claveGrano,
+  nombresFinalizados,
+  estadoCosechaLote,
+  totalCosechadoLote,
   agruparSilosPorNombreCultivo,
   getStockGranosPorCultivo,
   getInsumosConStock,

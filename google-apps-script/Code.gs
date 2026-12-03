@@ -44,6 +44,9 @@ const SHEETS = {
       // Entrada a silo bolsa (Lote → Silo Bolsa): destinoTipo "silo" y el nombre
       // del silo. Vacío = carga a camión (el destino es el corredor).
       "destinoTipo", "destinoNombre",
+      // Lotes que quedaron terminados con esta carga ("última carga del lote"),
+      // separados por coma. Borrar el nombre de acá vuelve a habilitar el lote.
+      "lotesFinalizados",
     ],
   },
   movimientoInsumo: {
@@ -857,7 +860,7 @@ function responderMaestros() {
     maestros[key] = sheet ? leerPestana(sheet, cfg.headers) : [];
   });
   const resetVersion = Number(leerValorConfig("resetVersion")) || 0;
-  return respond({ ok: true, maestros: maestros, resetVersion: resetVersion, entradaSiloBolsa: true });
+  return respond({ ok: true, maestros: maestros, resetVersion: resetVersion, entradaSiloBolsa: true, loteFinalizado: true });
 }
 
 function responderRegistros() {
