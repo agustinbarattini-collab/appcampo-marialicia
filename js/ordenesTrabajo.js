@@ -1,6 +1,9 @@
 import { dbGetAll } from "./db.js";
 import { getOrdenesConEstado } from "./stockUtils.js";
-import { formatearFechaCorta } from "./ui.js";
+import { formatearFechaCorta, toast } from "./ui.js";
+import { puedeEditarZonas, alternarModoEditor } from "./modoEdicion.js";
+import { montarContratistaEnOrden } from "./reasignarOrden.js";
+import { montarEdicionEnOrden } from "./editarOrden.js";
 import { NOMBRE_CONTRATISTA, esDelContratista } from "./rol.js";
 
 // Link o app de un contratista (ver rol.js): solo se ven sus órdenes, así que no
@@ -19,9 +22,10 @@ const ordenesTrabajoView = {
   state: { contratistaId: "", loteId: "", loteModo: "con" },
 
   async render(container) {
-    const [contratistas, todasLasOrdenes] = await Promise.all([
+    const [contratistas, todasLasOrdenes, insumos] = await Promise.all([
       dbGetAll("contratistas"),
       getOrdenesConEstado(),
+      dbGetAll("insumos"),
     ]);
     const ordenes = todasLasOrdenes.filter(esDelContratista);
 
@@ -41,8 +45,16 @@ const ordenesTrabajoView = {
     const lotesOpciones = [...lotesEnOrdenes.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
     if (this.state.loteId && !lotesEnOrdenes.has(this.state.loteId)) this.state.loteId = "";
 
+    const modoEdicion = !ES_APP_CONTRATISTA && puedeEditarZonas();
     container.innerHTML = `
-      <h2>${TITULO}</h2>
+      <div class="ot-titulo">
+        <h2>${TITULO}</h2>
+        ${
+          ES_APP_CONTRATISTA
+            ? ""
+            : `<button type="button" id="btnModoEdicion" class="ot-lapiz ${modoEdicion ? "activo" : ""}" title="Modo edición" aria-pressed="${modoEdicion}">✏️${modoEdicion ? " Edición activada" : ""}</button>`
+        }
+      </div>
       <div class="card">
         <div class="${ES_APP_CONTRATISTA ? "hidden" : ""}">
           <label style="font-size:0.8rem;">Ver órdenes de</label>
@@ -73,6 +85,13 @@ const ordenesTrabajoView = {
       <div class="card" id="listaRealizadas"></div>
     `;
 
+    // El lápiz prende/apaga el modo edición (reasignar contratista, editar productos).
+    // No está en la app/link de un contratista.
+    container.querySelector("#btnModoEdicion")?.addEventListener("click", () => {
+      toast(alternarModoEditor() ? "Modo edición ACTIVADO en este celular" : "Modo edición desactivado");
+      this.render(container);
+    });
+
     container.querySelector("#fContratistaFiltro").addEventListener("change", (e) => {
       this.state.contratistaId = e.target.value;
       this.render(container);
@@ -102,7 +121,8 @@ const ordenesTrabajoView = {
     const pendientes = ordenesFiltradas.filter((o) => o.estado !== "completada").sort(porFechaInicio);
     const realizadas = ordenesFiltradas.filter((o) => o.estado === "completada").sort(porFechaInicio);
 
-    renderListado(container.querySelector("#listaPendientes"), "Pendientes", pendientes, hayFiltro, "No hay órdenes pendientes con este filtro.");
+    const recargar = () => this.render(container);
+    renderListado(container.querySelector("#listaPendientes"), "Pendientes", pendientes, hayFiltro, "No hay órdenes pendientes con este filtro.", recargar, contratistas, insumos);
     // Realizadas: se listan solo para consultar, así que van colapsadas
     // (lote + fecha) y ocupan una sola línea hasta que se las abre a
     // propósito — el detalle completo (productos, dosis, necesidad total)
@@ -131,7 +151,7 @@ function tablaProductos(o) {
     </table>`;
 }
 
-function renderListado(lista, titulo, ordenes, hayFiltro, mensajeVacioConFiltro) {
+function renderListado(lista, titulo, ordenes, hayFiltro, mensajeVacioConFiltro, recargar, contratistas = [], insumos = []) {
   if (ordenes.length === 0) {
     lista.innerHTML = `<h2 style="margin-top:0;">${titulo} (0)</h2><div class="empty-state">${
       hayFiltro ? mensajeVacioConFiltro : "No hay órdenes en este grupo."
@@ -150,9 +170,13 @@ function renderListado(lista, titulo, ordenes, hayFiltro, mensajeVacioConFiltro)
       <div class="muted">Lote${o.lotes.length > 1 ? "s" : ""}: ${lotesTxt} · ${o.has} ha</div>
       ${o.observaciones ? `<div class="muted">Observaciones: ${o.observaciones}</div>` : ""}
       <div class="muted">Fecha: ${formatearFechaCorta(o.fechaAsignacion)}${o.fechaLimite ? " – " + formatearFechaCorta(o.fechaLimite) : ""}</div>
+      <div data-contratista></div>
       ${tablaProductos(o)}
+      <div data-edicion></div>
     `;
     lista.appendChild(row);
+    montarContratistaEnOrden(row.querySelector("[data-contratista]"), o, contratistas, recargar);
+    montarEdicionEnOrden(row.querySelector("[data-edicion]"), o, insumos, recargar);
   }
 }
 
