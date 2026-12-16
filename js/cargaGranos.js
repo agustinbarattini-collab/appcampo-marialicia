@@ -196,6 +196,22 @@ function mensajeAjuste(ajuste) {
   return `Silo "${ajuste.siloBolsaNombre}" finalizado. Diferencia registrada: ${Math.abs(ajuste.diferenciaKg).toLocaleString("es-AR")} kg de ${palabra}.`;
 }
 
+// Cultivos que ofrece el desplegable: los que la empresa ya usa (plan de siembra, lotes, silos y
+// cargas anteriores), sin repetir. Así todos se escriben igual ("Soja 1era" y no "Soja 1ra"),
+// que es lo que la app compara para saber si un lote ya se terminó.
+const claveTexto = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+function listaCultivos(...fuentes) {
+  const vistos = new Map();
+  for (const lista of fuentes) {
+    for (const x of lista) {
+      const nombre = String(x.cultivo || "").trim();
+      if (nombre && !vistos.has(claveTexto(nombre))) vistos.set(claveTexto(nombre), nombre);
+    }
+  }
+  return [...vistos.values()].sort((a, b) => a.localeCompare(b, "es"));
+}
+
 const cargaGranosView = {
   async render(container) {
     const [lotes, silos, corredores, campanias, planesSiembra, stockGranos] = await Promise.all([
@@ -206,6 +222,7 @@ const cargaGranosView = {
       dbGetAll("planSiembra"),
       getStockGranosPorCampania(),
     ]);
+    const cultivosLista = listaCultivos(planesSiembra, lotes, silos, await dbGetAll(STORE));
 
     if (lotes.length === 0 && silos.length === 0) {
       container.innerHTML = `
@@ -333,7 +350,12 @@ const cargaGranosView = {
           <div class="row">
             <div class="field">
               <label style="font-size:0.8rem;">Cultivo</label>
-              <input type="text" id="fCultivo" placeholder="Soja, Maíz..." required style="padding:6px 8px; font-size:0.9rem;" />
+              <select id="fCultivo" required style="padding:6px 8px; font-size:0.9rem;">
+                <option value="">Seleccionar...</option>
+                ${cultivosLista.map((c) => `<option value="${c}">${c}</option>`).join("")}
+                <option value="__otro__">Otro (escribir)...</option>
+              </select>
+              <input type="text" id="fCultivoOtro" class="hidden" placeholder="Escribí el cultivo" style="margin-top:6px; padding:6px 8px; font-size:0.9rem;" />
             </div>
             <div class="field" id="campoCtg">
               <label>N° de CTG</label>
@@ -399,6 +421,32 @@ const cargaGranosView = {
     const bloqueFinalizarOrigen1 = container.querySelector("#bloqueFinalizarOrigen1");
     const fFinalizarOrigen1 = container.querySelector("#fFinalizarOrigen1");
     const fCultivo = container.querySelector("#fCultivo");
+    const fCultivoOtro = container.querySelector("#fCultivoOtro");
+    // El cultivo se elige de la lista; "Otro" muestra un cuadro para escribir uno nuevo.
+    const leerCultivo = () => (fCultivo.value === "__otro__" ? fCultivoOtro.value : fCultivo.value).trim();
+    function ponerCultivo(valor) {
+      const v = String(valor || "").trim();
+      fCultivoOtro.classList.add("hidden");
+      fCultivoOtro.required = false;
+      fCultivoOtro.value = "";
+      if (!v) {
+        fCultivo.value = "";
+        return;
+      }
+      // Si el cultivo no figura en la lista (ej. una carga vieja), se agrega para no perderlo.
+      let opcion = [...fCultivo.options].find((o) => o.value !== "__otro__" && claveTexto(o.value) === claveTexto(v));
+      if (!opcion) {
+        opcion = new Option(v, v);
+        fCultivo.insertBefore(opcion, fCultivo.querySelector('option[value="__otro__"]'));
+      }
+      fCultivo.value = opcion.value;
+    }
+    fCultivo.addEventListener("change", () => {
+      const otro = fCultivo.value === "__otro__";
+      fCultivoOtro.classList.toggle("hidden", !otro);
+      fCultivoOtro.required = otro;
+      if (otro) fCultivoOtro.focus();
+    });
     const fCampaniaSel = container.querySelector("#fCampania");
 
     function prepararFinalizar(bloque, casilla, tipo) {
@@ -436,7 +484,7 @@ const cargaGranosView = {
         const silosStock = await getSilosBolsaConStock();
         cultivo = silosStock.find((s) => s.id === id)?.cultivo || "";
       }
-      if (cultivo) fCultivo.value = cultivo;
+      if (cultivo) ponerCultivo(cultivo);
     }
     origenIdSel.addEventListener("change", () => autocompletarCultivo(origenTipoSel.value, origenIdSel.value));
     fCampaniaSel.addEventListener("change", async () => {
@@ -595,7 +643,7 @@ const cargaGranosView = {
         fCampaniaSel.value = silo.campaniaId;
         await autocompletarCultivo(origenTipoSel.value, origenIdSel.value);
       }
-      if (!fCultivo.value.trim() && silo.cultivo) fCultivo.value = silo.cultivo;
+      if (!leerCultivo() && silo.cultivo) ponerCultivo(silo.cultivo);
     });
 
     // Modo corrección: se precarga el formulario con los datos de la carga elegida.
@@ -632,7 +680,7 @@ const cargaGranosView = {
         }
         actualizarNetoTotal();
       }
-      fCultivo.value = c.cultivo || "";
+      ponerCultivo(c.cultivo || "");
       container.querySelector("#fCtg").value = c.ctg || "";
       container.querySelector("#fChofer").value = c.chofer || "";
       container.querySelector("#fPatente").value = c.patente || "";
@@ -827,7 +875,7 @@ const cargaGranosView = {
           const lote = todosLosLotes.find((l) => l.nombre === o.nombre);
           if (!lote) continue;
           const { finalizados } = estadoCosechaLote(lote, campaniaId, cargasPrevias, planesSiembra);
-          const cultivo = fCultivo.value.trim();
+          const cultivo = leerCultivo();
           if (finalizados.some((f) => claveGrano(f) === claveGrano(cultivo))) {
             if (!confirm(`El lote "${o.nombre}" ya se finalizó para ${cultivo} en esta campaña.\n¿Cargar igual?`)) return;
           }
@@ -843,7 +891,7 @@ const cargaGranosView = {
         siloDestino = await prepararSiloDestino({
           elegido: fDestinoSiloId.value,
           nombreNuevo: fDestinoSiloNuevo.value,
-          cultivo: fCultivo.value.trim(),
+          cultivo: leerCultivo(),
           campania,
         });
         if (!siloDestino) return;
@@ -870,7 +918,7 @@ const cargaGranosView = {
         origen3Id: origen3Activo ? origen3Id : "",
         origen3Nombre,
         kgOrigen3,
-        cultivo: fCultivo.value.trim(),
+        cultivo: leerCultivo(),
         ctg: delCamion("#fCtg"),
         chofer: delCamion("#fChofer"),
         patente: delCamion("#fPatente"),
