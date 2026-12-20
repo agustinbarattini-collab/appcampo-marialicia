@@ -576,6 +576,9 @@ function doPost(e) {
     if (body.accion === "leerRegistros") {
       return responderRegistros();
     }
+    if (body.accion === "leerDescargas") {
+      return responderDescargas();
+    }
 
     if (body.accion === "reasignarContratistaOrden") {
       return reasignarContratistaOrden(body.nombre, body.contratistaNombre);
@@ -982,6 +985,46 @@ function responderMaestros() {
   });
   const resetVersion = Number(leerValorConfig("resetVersion")) || 0;
   return respond({ ok: true, maestros: maestros, resetVersion: resetVersion, entradaSiloBolsa: true, loteFinalizado: true });
+}
+
+/**
+ * Kg de recibo de cada camión, para la pestaña "Reporte" de la app. Solo lee
+ * "Camiones y descargas" (la arma Descargas.gs); las columnas se buscan por título.
+ */
+function responderDescargas() {
+  const hoja = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Camiones y descargas");
+  if (!hoja) return respond({ ok: false, error: 'no existe la pestaña "Camiones y descargas"' });
+  // Descargas.gs la borra y la vuelve a escribir: con el mismo candado no se lee a medias.
+  const candado = LockService.getScriptLock();
+  candado.waitLock(30000);
+  let valores;
+  try {
+    valores = hoja.getDataRange().getValues();
+  } finally {
+    candado.releaseLock();
+  }
+  const titulos = valores[0].map(function (t) { return String(t).trim(); });
+  const col = {
+    id: titulos.indexOf("id"),
+    estado: titulos.indexOf("Estado"),
+    brutos: titulos.indexOf("Kg brutos UNUS"),
+    netos: titulos.indexOf("Kg netos UNUS"),
+  };
+  if (col.id < 0 || col.estado < 0 || col.brutos < 0 || col.netos < 0) {
+    return respond({ ok: false, error: 'cambiaron los títulos de "Camiones y descargas"' });
+  }
+  const numero = function (v) { return typeof v === "number" ? v : null; };
+  const descargas = valores.slice(1)
+    .filter(function (f) { return String(f[col.id]).trim() !== ""; })
+    .map(function (f) {
+      return {
+        id: String(f[col.id]).trim(),
+        estado: String(f[col.estado]),
+        brutos: numero(f[col.brutos]),
+        netos: numero(f[col.netos]),
+      };
+    });
+  return respond({ ok: true, descargas: descargas });
 }
 
 function responderRegistros() {

@@ -4,6 +4,7 @@ import { aplicacionesFitosanitariosView } from "./aplicacionesFitosanitarios.js"
 import { siembraView } from "./siembra.js";
 import { ordenesTrabajoView } from "./ordenesTrabajo.js";
 import { maestrosHubView } from "./maestrosHub.js";
+import { reportesView } from "./reportes.js";
 import { APP_CONFIG } from "./config.js";
 import { rutasPermitidas } from "./rol.js";
 import { syncAll, pullAll, importarMaestros, contarPendientes } from "./sync.js";
@@ -15,6 +16,8 @@ const routes = {
   fitosanitarios: { view: aplicacionesFitosanitariosView, label: "Fitosanitarios" },
   siembra: { view: siembraView, label: "Siembra" },
   ordenes: { view: ordenesTrabajoView, label: "Órdenes" },
+  // Solo con acceso completo: no figura en ningún rol (ver rol.js).
+  reportes: { view: reportesView, label: "Reporte" },
   maestros: { view: maestrosHubView, label: "Maestros" },
 };
 
@@ -164,6 +167,7 @@ async function router() {
 
     const route = routes[mainKey] || routes.carga;
     tabLinks.forEach((a) => a.classList.toggle("active", a.dataset.route === mainKey));
+    main.classList.toggle("ancho", mainKey === "reportes");
     await route.view.render(main, subKey);
     updateSyncStatus();
   } finally {

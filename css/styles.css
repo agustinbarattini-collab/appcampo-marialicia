@@ -111,10 +111,11 @@ nav.tabbar {
 }
 
 nav.tabbar a {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   text-align: center;
-  padding: 10px 4px;
-  font-size: 0.72rem;
+  padding: 10px 2px;
+  font-size: 0.68rem;
   color: #4a5a4c;
   text-decoration: none;
 }
@@ -378,3 +379,24 @@ h2 { font-size: 1rem; margin: 4px 0 12px; color: var(--color-primario); }
   font-size: 0.78rem;
   margin-top: -6px;
 }
+
+/* Pestaña Reporte */
+main.ancho { max-width: 980px; }
+.rep-totales { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+@media (min-width: 640px) { .rep-totales { grid-template-columns: repeat(4, 1fr); } }
+.rep-total { background: #fff; border-top: 3px solid var(--color-primario); border-radius: 8px; padding: 10px 12px; }
+.rep-total span { display: block; font-size: 0.75rem; color: #71806f; }
+.rep-total strong { font-size: 1.3rem; }
+.rep-total em { font-style: normal; font-size: 0.75rem; color: #71806f; margin-left: 4px; }
+.rep-aviso { background: #fdf3d8; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 0.8rem; }
+.rep-scroll { overflow-x: auto; }
+.rep-tabla { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.rep-tabla th, .rep-tabla td { padding: 7px 8px; text-align: right; border-bottom: 1px solid #eceeeb; white-space: nowrap; }
+.rep-tabla thead th { background: var(--color-primario); color: #fff; white-space: normal; vertical-align: bottom; font-weight: 600; }
+.rep-tabla th:first-child { text-align: left; }
+.rep-tabla tbody th { font-weight: 400; background: #fff; }
+.rep-scroll th:first-child { position: sticky; left: 0; z-index: 1; }
+.rep-tabla tfoot th, .rep-tabla tfoot td { font-weight: 700; background: #e8ece6; }
+.rep-rinde { font-weight: 700; color: #4f6b2a; }
+.rep-pendiente { display: block; font-size: 0.68rem; color: #a86a00; }
+.rep-bolsas th:nth-child(2), .rep-bolsas td:nth-child(2) { text-align: left; white-space: normal; }

@@ -1160,4 +1160,9 @@ async function pullAll() {
   }
 }
 
-export { syncAll, contarPendientes, importarMaestros, pullAll, subirContratistasPendientes, subirProductosPendientes, describirErrorDeRed };
+// Kg de recibo de cada camión (pestaña "Camiones y descargas"), para el Reporte.
+function traerDescargas() {
+  return llamarBackend({ accion: "leerDescargas" });
+}
+
+export { traerDescargas, syncAll, contarPendientes, importarMaestros, pullAll, subirContratistasPendientes, subirProductosPendientes, describirErrorDeRed };
