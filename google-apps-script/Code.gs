@@ -158,7 +158,9 @@ const MAESTROS_SHEETS = {
   proveedores: { name: "Maestros - Proveedores", headers: ["nombre"] },
   contratistas: { name: "Maestros - Contratistas", headers: ["nombre"] },
   campanias: { name: "Maestros - Campañas", headers: ["nombre", "activa"] },
-  planSiembra: { name: "Maestros - Plan Siembra", headers: ["loteNombre", "cultivo", "superficieTeorica", "campaniaNombre"] },
+  planSiembra: { name: "Maestros - Plan Siembra", // superficieCosechada (columna E) va al final para no correr lo ya cargado: las has realmente
+  // cosechadas, para el rinde sobre superficie cosechada del Reporte. Vacía = sin cargar.
+  headers: ["loteNombre", "cultivo", "superficieTeorica", "campaniaNombre", "superficieCosechada"] },
   // Depósitos/galpones para llevar el stock de Insumos desglosado por lugar
   // físico (ver Insumos → Movimiento en la app). En empresas de un solo
   // depósito esta pestaña queda vacía y la app se comporta igual que

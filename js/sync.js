@@ -597,6 +597,8 @@ async function importarMaestrosAhora() {
       record.cultivo = cultivo;
       record.campaniaNombre = campaniaNombre;
       record.superficieTeorica = parseFloat(fila.superficieTeorica) || 0;
+      // Solo si el script de la planilla ya manda la columna: si no, queda lo que había.
+      if (fila.superficieCosechada !== undefined) record.superficieCosechada = parseFloat(fila.superficieCosechada) || 0;
       await dbPut("planSiembra", record);
       if (existente) actualizados++;
       else nuevos++;

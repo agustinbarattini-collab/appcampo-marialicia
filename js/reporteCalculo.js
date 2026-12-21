@@ -6,7 +6,7 @@
 //   esos kg pasan a recibidos, repartidos entre los lotes que la llenaron.
 // - Rinde bruto = (recibo bruto + saldo en silo) / ha
 //   Rinde neto  = (recibo neto  + saldo en silo) / ha
-import { claveGrano, nombreGrano } from "./stockUtils.js";
+import { claveGrano, nombreGrano, nombresFinalizados } from "./stockUtils.js";
 
 const clave = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
 
@@ -53,7 +53,7 @@ function calcularReporte({ cargas, silos, planes, descargas, campaniaId, grano }
   const lote = (nombre) => {
     const k = clave(nombre);
     if (!lotes.has(k)) {
-      lotes.set(k, { nombre: String(nombre).trim(), ha: 0, campo: 0, brutos: 0, netos: 0, silo: 0, sinDescarga: new Set(), kgSinDescarga: 0 });
+      lotes.set(k, { nombre: String(nombre).trim(), ha: 0, haCosechada: 0, finalizado: false, campo: 0, brutos: 0, netos: 0, silo: 0, sinDescarga: new Set(), kgSinDescarga: 0 });
     }
     return lotes.get(k);
   };
@@ -126,11 +126,22 @@ function calcularReporte({ cargas, silos, planes, descargas, campaniaId, grano }
     bolsas.push({ nombre: s.nombre, lotes: porLote.map(([l]) => l.nombre), saldo: s.kgResidual });
   }
 
-  // 4. Hectáreas del Plan de Siembra.
+  // 4. Hectáreas sembradas y cosechadas del Plan de Siembra.
   for (const p of planes) {
     if (!delReporte(p)) continue;
     const l = lotes.get(clave(p.loteNombre));
-    if (l) l.ha += p.superficieTeorica || 0;
+    if (!l) continue;
+    l.ha += p.superficieTeorica || 0;
+    l.haCosechada += p.superficieCosechada || 0;
+  }
+
+  // 5. Lote finalizado: alguna carga de este cultivo y campaña lo marcó como terminado.
+  // Sin finalizar, el rinde es parcial (el lote se sigue cosechando).
+  for (const c of cargasGrano) {
+    for (const nombre of nombresFinalizados(c)) {
+      const l = lotes.get(clave(nombre));
+      if (l) l.finalizado = true;
+    }
   }
 
   const completar = (f) => {
@@ -138,6 +149,8 @@ function calcularReporte({ cargas, silos, planes, descargas, campaniaId, grano }
     f.pctMerma = f.brutos ? (f.mermas / f.brutos) * 100 : null;
     f.rindeBruto = f.ha ? (f.brutos + f.silo) / f.ha : null;
     f.rindeNeto = f.ha ? (f.netos + f.silo) / f.ha : null;
+    f.rindeBrutoCos = f.haCosechada ? (f.brutos + f.silo) / f.haCosechada : null;
+    f.rindeNetoCos = f.haCosechada ? (f.netos + f.silo) / f.haCosechada : null;
     return f;
   };
   const filas = [...lotes.values()]
@@ -148,6 +161,8 @@ function calcularReporte({ cargas, silos, planes, descargas, campaniaId, grano }
   const total = completar({
     nombre: "TOTAL",
     ha: suma(filas, "ha"),
+    haCosechada: suma(filas, "haCosechada"),
+    finalizado: filas.every((f) => f.finalizado),
     campo: suma(filas, "campo"),
     brutos: suma(filas, "brutos"),
     netos: suma(filas, "netos"),
@@ -160,6 +175,9 @@ function calcularReporte({ cargas, silos, planes, descargas, campaniaId, grano }
   const conHa = filas.filter((f) => f.ha);
   total.rindeBruto = total.ha ? (suma(conHa, "brutos") + suma(conHa, "silo")) / total.ha : null;
   total.rindeNeto = total.ha ? (suma(conHa, "netos") + suma(conHa, "silo")) / total.ha : null;
+  const conCos = filas.filter((f) => f.haCosechada);
+  total.rindeBrutoCos = total.haCosechada ? (suma(conCos, "brutos") + suma(conCos, "silo")) / total.haCosechada : null;
+  total.rindeNetoCos = total.haCosechada ? (suma(conCos, "netos") + suma(conCos, "silo")) / total.haCosechada : null;
 
   return {
     filas,
@@ -167,6 +185,7 @@ function calcularReporte({ cargas, silos, planes, descargas, campaniaId, grano }
     bolsas: bolsas.sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { numeric: true })),
     saldoSilos: bolsas.reduce((t, b) => t + b.saldo, 0),
     sinHa: filas.filter((f) => !f.ha).map((f) => f.nombre),
+    sinFinalizar: filas.filter((f) => !f.finalizado).map((f) => f.nombre),
     sinLoteBrutos,
     sinLoteNetos,
   };

@@ -43,21 +43,27 @@ function tarjeta(titulo, valor, unidad = "kg") {
   return `<div class="rep-total"><span>${titulo}</span><strong>${valor}</strong><em>${unidad}</em></div>`;
 }
 
+const rinde = (v) => (v === null ? "–" : miles(v));
+
 function filaLote(f) {
-  const pendiente = f.sinDescarga
-    ? `<span class="rep-pendiente" title="Camiones sin descarga">${f.sinDescarga} sin descarga</span>`
-    : "";
+  const marcas = [
+    f.finalizado ? "" : '<span class="rep-pendiente" title="El lote todavía no se marcó como finalizado">rinde parcial</span>',
+    f.sinDescarga ? `<span class="rep-pendiente" title="Camiones sin descarga">${f.sinDescarga} sin descarga</span>` : "",
+  ].join("");
   return `<tr>
-    <th scope="row">${escapar(f.nombre)}${pendiente}</th>
+    <th scope="row">${escapar(f.nombre)}${marcas}</th>
     <td>${f.ha ? f.ha.toLocaleString("es-AR") : "–"}</td>
+    <td>${f.haCosechada ? f.haCosechada.toLocaleString("es-AR") : "–"}</td>
     <td>${miles(f.campo)}</td>
     <td>${kgOGuion(f.brutos)}</td>
     <td>${kgOGuion(f.mermas)}</td>
     <td>${unDecimal(f.pctMerma)}</td>
     <td>${kgOGuion(f.netos)}</td>
     <td>${kgOGuion(f.silo)}</td>
-    <td class="rep-rinde">${f.rindeBruto === null ? "–" : miles(f.rindeBruto)}</td>
-    <td class="rep-rinde">${f.rindeNeto === null ? "–" : miles(f.rindeNeto)}</td>
+    <td class="rep-rinde">${rinde(f.rindeBruto)}</td>
+    <td class="rep-rinde">${rinde(f.rindeNeto)}</td>
+    <td class="rep-rinde rep-cos">${rinde(f.rindeBrutoCos)}</td>
+    <td class="rep-rinde rep-cos">${rinde(f.rindeNetoCos)}</td>
   </tr>`;
 }
 
@@ -67,6 +73,9 @@ function cuerpoReporte(r) {
     avisos.push(
       `${r.total.sinDescarga} camión(es) todavía sin descarga (${miles(r.total.kgSinDescarga)} kg de campo): los rindes marcados están incompletos.`
     );
+  }
+  if (r.sinFinalizar.length) {
+    avisos.push(`Lotes sin finalizar: ${r.sinFinalizar.map(escapar).join(", ")}. Su rinde es parcial hasta que se marque la última carga del lote.`);
   }
   if (r.sinHa.length) avisos.push(`Sin hectáreas en Plan de Siembra: ${r.sinHa.map(escapar).join(", ")}. No entran en el rinde total.`);
   if (Math.round(r.sinLoteBrutos)) {
@@ -85,14 +94,16 @@ function cuerpoReporte(r) {
       <div class="rep-scroll">
         <table class="rep-tabla">
           <thead><tr>
-            <th>Lote</th><th>Ha</th><th>Kg campo</th><th>Kg brutos recibo</th><th>Mermas (kg)</th><th>% merma</th>
-            <th>Kg netos</th><th>Kg en silo bolsa</th><th>Rinde bruto kg/ha</th><th>Rinde neto kg/ha</th>
+            <th>Lote</th><th>Ha sembradas</th><th>Ha cosechadas</th><th>Kg campo</th><th>Kg brutos recibo</th><th>Mermas (kg)</th><th>% merma</th>
+            <th>Kg netos</th><th>Kg en silo bolsa</th>
+            <th>Rinde bruto s/ sembrada kg/ha</th><th>Rinde neto s/ sembrada kg/ha</th>
+            <th class="rep-cos">Rinde bruto s/ cosechada kg/ha</th><th class="rep-cos">Rinde neto s/ cosechada kg/ha</th>
           </tr></thead>
           <tbody>${r.filas.map(filaLote).join("")}</tbody>
           <tfoot>${filaLote({ ...r.total, sinDescarga: 0 })}</tfoot>
         </table>
       </div>
-      <p class="muted">Rinde = (kg recibidos + saldo en silo bolsa) / hectáreas.</p>
+      <p class="muted">Rinde = (kg recibidos + saldo en silo bolsa) / hectáreas, sobre la superficie sembrada y sobre la cosechada. Las hectáreas cosechadas se cargan en la columna superficieCosechada de Maestros - Plan Siembra.</p>
     </div>
     <div class="card">
       <h2 style="margin-top:0;">Silo bolsa</h2>

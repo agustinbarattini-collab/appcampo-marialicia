@@ -400,3 +400,5 @@ main.ancho { max-width: 980px; }
 .rep-rinde { font-weight: 700; color: #4f6b2a; }
 .rep-pendiente { display: block; font-size: 0.68rem; color: #a86a00; }
 .rep-bolsas th:nth-child(2), .rep-bolsas td:nth-child(2) { text-align: left; white-space: normal; }
+.rep-tabla thead th.rep-cos { background: #4f6b2a; }
+.rep-tabla td.rep-cos { background: #f3f6ee; }
